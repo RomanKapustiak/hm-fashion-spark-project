@@ -13,7 +13,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from pyspark.sql import DataFrame  # noqa: E402
+from pyspark.sql import DataFrame, SparkSession  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
 
 from src.analysis import features_articles, features_customers  # noqa: E402
@@ -35,14 +35,18 @@ def _summary(df: DataFrame, spec: DatasetSpec) -> None:
     ).orderBy(SPLIT_COL).show()
 
 
+def run(spark: SparkSession, names=None) -> None:
+    for name in names or list(BUILDERS):
+        spec, build = BUILDERS[name]
+        print(f"\nbuilding {spec.name} ...")
+        build(spark).repartition(16).write.mode("overwrite").parquet(spec.path)
+        _summary(spark.read.parquet(spec.path), spec)
+
+
 def main(names) -> None:
     spark = create_spark_session("HM-Build-Features")
     try:
-        for name in names:
-            spec, build = BUILDERS[name]
-            print(f"\nbuilding {spec.name} ...")
-            build(spark).repartition(16).write.mode("overwrite").parquet(spec.path)
-            _summary(spark.read.parquet(spec.path), spec)
+        run(spark, names)
     finally:
         spark.stop()
 

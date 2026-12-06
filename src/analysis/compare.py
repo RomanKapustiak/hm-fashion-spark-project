@@ -19,6 +19,7 @@ if PROJECT_ROOT not in sys.path:
 
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
+from pyspark.sql import SparkSession  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
 
 from src.analysis.common import (  # noqa: E402
@@ -42,17 +43,13 @@ DISPLAY = {
 }
 
 
-def _baselines() -> pd.DataFrame:
-    spark = create_spark_session("HM-Compare-Baselines")
+def _baselines(spark: SparkSession) -> pd.DataFrame:
     rows = []
-    try:
-        for spec, name in ((CUSTOMERS, "majority_class"), (ARTICLES, "train_mean")):
-            df = load_dataset(spark, spec)
-            train, test = df.filter(F.col(SPLIT_COL) == "train"), df.filter(F.col(SPLIT_COL) == "test")
-            rows.append({"member": "baseline", "task": spec.task, "model": name,
-                         **baseline_metrics(train, test, spec.task)})
-    finally:
-        spark.stop()
+    for spec, name in ((CUSTOMERS, "majority_class"), (ARTICLES, "train_mean")):
+        df = load_dataset(spark, spec)
+        train, test = df.filter(F.col(SPLIT_COL) == "train"), df.filter(F.col(SPLIT_COL) == "test")
+        rows.append({"member": "baseline", "task": spec.task, "model": name,
+                     **baseline_metrics(train, test, spec.task)})
     return pd.DataFrame(rows)
 
 
@@ -104,8 +101,8 @@ def _curves_chart():
     return fig
 
 
-def main() -> None:
-    results = pd.concat([_member_metrics(), _baselines()], ignore_index=True)
+def run(spark: SparkSession) -> None:
+    results = pd.concat([_member_metrics(), _baselines(spark)], ignore_index=True)
     for task, (metrics, sort_by) in DISPLAY.items():
         table = results[results["task"] == task]
         if table.empty:
@@ -121,6 +118,14 @@ def main() -> None:
     curves_fig = _curves_chart()
     if curves_fig is not None:
         save_plot(curves_fig, COMPARISON, "classification_roc_pr_curves")
+
+
+def main() -> None:
+    spark = create_spark_session("HM-Compare")
+    try:
+        run(spark)
+    finally:
+        spark.stop()
 
 
 if __name__ == "__main__":

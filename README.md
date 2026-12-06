@@ -39,16 +39,27 @@ This builds once. Rebuild only when you change `Dockerfile` or `requirements.txt
 docker compose run spark-app python src/scripts/verify_data.py
 ```
 
-### 4. Run the Preprocessing Pipelines
+### 4. Run the Project
+`main.py` is the single entry point. Without arguments it runs all stages in order, in one Spark session:
+
+| Stage | What it does | Output |
+|---|---|---|
+| `preprocess` | extraction and preprocessing of the raw CSV files | `data/processed/{articles,customers,transactions}` |
+| `transform` | business questions of every team member | `output/<member>/csv`, `output/<member>/logs` |
+| `features` | feature tables for the models | `data/ml/{customers,articles}_features` |
+| `models` | classification and regression models of every team member | `output/ml/<member>/` |
+| `compare` | comparison of all models with trivial baselines | `output/ml/comparison/` |
+
 ```bash
-docker compose run spark-app
+# everything (the models stage alone takes about 75 minutes)
+docker compose run --rm spark-app
+
+# selected stages only, e.g. after changing the preprocessing
+docker compose run --rm spark-app python main.py preprocess transform
+docker compose run --rm spark-app python main.py features models compare
 ```
-This runs `main.py`, which saves cleaned parquet outputs to:
-```text
-data/processed/articles
-data/processed/customers
-data/processed/transactions
-```
+
+Each stage needs the outputs of the previous ones. The scripts below can still be run on their own, e.g. to work on one member's part.
 
 ### 5. Run a Team-Member Transformation Pipeline
 Example:
@@ -96,6 +107,8 @@ Two shared tasks, all models use the same feature tables and the same train/test
 docker compose run --rm spark-app python src/analysis/build_features.py
 
 # 2. train a member's models (both tasks, or one of: classification / regression)
+#    roman_models.py (linear), taras_models.py (decision tree), artem_models.py (random forest),
+#    dmytro_models.py (gradient boosting), yura_models.py (factorization machines)
 docker compose run --rm spark-app python src/analysis/roman_models.py
 
 # 3. compare all trained models against trivial baselines
@@ -114,7 +127,7 @@ Shared helpers (split, preprocessing, tuning, metrics, saving) live in `src/anal
 Use `spark-app` service to execute any Python script inside the container.
 
 ```bash
-# Run the default entry point (main.py) - preprocessing pipeline
+# Run the default entry point (main.py) - all stages, see section 4
 docker compose run spark-app
 
 # Run a specific script
@@ -172,7 +185,8 @@ docker compose down
 | Command | Description |
 |---------|-------------|
 | `docker compose build` | Build (or rebuild) the image |
-| `docker compose run spark-app` | Run `main.py` |
+| `docker compose run spark-app` | Run `main.py` (all stages) |
+| `docker compose run spark-app python main.py <stage> ...` | Run selected stages: `preprocess`, `transform`, `features`, `models`, `compare` |
 | `docker compose run spark-app python <script>` | Run a specific script |
 | `docker compose run --rm spark-app python src/transformations/roman_pipeline.py` | Run Roman's finance transformation pipeline |
 | `docker compose run --rm spark-app python src/transformations/artem_pipeline.py` | Run Artem's customer transformation pipeline |
