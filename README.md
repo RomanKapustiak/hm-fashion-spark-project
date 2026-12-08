@@ -119,6 +119,10 @@ Results are written to `output/ml/<member>/` (metrics, tuning tables, coefficien
 and `output/ml/comparison/` (summary tables and charts).
 Shared helpers (split, preprocessing, tuning, metrics, saving) live in `src/analysis/common.py`.
 
+Step-by-step walkthroughs of the linear models with saved intermediate results, the meaning of every
+feature table column and charts: `src/notebooks/roman_classification.ipynb` and
+`src/notebooks/roman_regression.ipynb` (need `data/ml` from step 1; open with `docker compose up notebook`).
+
 ---
 
 ## Two Modes of Work
