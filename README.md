@@ -39,16 +39,27 @@ This builds once. Rebuild only when you change `Dockerfile` or `requirements.txt
 docker compose run spark-app python src/scripts/verify_data.py
 ```
 
-### 4. Run the Preprocessing Pipelines
+### 4. Run the Project
+`main.py` is the single entry point. Without arguments it runs all stages in order, in one Spark session:
+
+| Stage | What it does | Output |
+|---|---|---|
+| `preprocess` | extraction and preprocessing of the raw CSV files | `data/processed/{articles,customers,transactions}` |
+| `transform` | business questions of every team member | `output/<member>/csv`, `output/<member>/logs` |
+| `features` | feature tables for the models | `data/ml/{customers,articles}_features` |
+| `models` | classification and regression models of every team member | `output/ml/<member>/` |
+| `compare` | comparison of all models with trivial baselines | `output/ml/comparison/` |
+
 ```bash
-docker compose run spark-app
+# everything (the models stage alone takes about 75 minutes)
+docker compose run --rm spark-app
+
+# selected stages only, e.g. after changing the preprocessing
+docker compose run --rm spark-app python main.py preprocess transform
+docker compose run --rm spark-app python main.py features models compare
 ```
-This runs `main.py`, which saves cleaned parquet outputs to:
-```text
-data/processed/articles
-data/processed/customers
-data/processed/transactions
-```
+
+Each stage needs the outputs of the previous ones. The scripts below can still be run on their own, e.g. to work on one member's part.
 
 ### 5. Run a Team-Member Transformation Pipeline
 Example:
@@ -65,7 +76,6 @@ docker compose run --rm spark-app python src/transformations/roman_pipeline.py
 It reads the processed parquet data and writes outputs to:
 ```text
 output/roman/csv/
-output/roman/plots/
 output/roman/logs/
 ```
 
@@ -82,11 +92,37 @@ docker compose run --rm spark-app python src/transformations/yura_pipeline.py
 It reads the processed parquet data and writes outputs to:
 ```text
 output/yura/csv/
-output/yura/plots/
 output/yura/logs/
 ```
 
-The `output/` directory is mounted into the container, so generated CSV files, plots, and explain logs are persisted on your local machine.
+The `output/` directory is mounted into the container, so generated CSV files and explain logs are persisted on your local machine.
+
+### 6. Data Analysis Stage (Regression & Classification Models)
+Two shared tasks, all models use the same feature tables and the same train/test split:
+* **Classification** — will a customer buy anything during the next 4 weeks (`data/ml/customers_features`).
+* **Regression** — average price of an article from its characteristics (`data/ml/articles_features`).
+
+```bash
+# 1. build shared feature tables (needs data/processed from step 4)
+docker compose run --rm spark-app python src/analysis/build_features.py
+
+# 2. train a member's models (both tasks, or one of: classification / regression)
+#    roman_models.py (linear), taras_models.py (decision tree), artem_models.py (random forest),
+#    dmytro_models.py (gradient boosting), yura_models.py (factorization machines)
+docker compose run --rm spark-app python src/analysis/roman_models.py
+
+# 3. compare all trained models against trivial baselines
+docker compose run --rm spark-app python src/analysis/compare.py
+```
+
+Results are written to `output/ml/<member>/` (metrics, tuning tables, coefficients/importances, plots)
+and `output/ml/comparison/` (summary tables and charts).
+Shared helpers (split, preprocessing, tuning, metrics, saving) live in `src/analysis/common.py`.
+
+Step-by-step walkthroughs of the linear models with saved intermediate results, the meaning of every
+feature table column and charts: `src/notebooks/roman_classification.ipynb` and
+`src/notebooks/roman_regression.ipynb` (need `data/ml` from step 1; open with `docker compose up notebook`).
+
 ---
 
 ## Two Modes of Work
@@ -95,7 +131,7 @@ The `output/` directory is mounted into the container, so generated CSV files, p
 Use `spark-app` service to execute any Python script inside the container.
 
 ```bash
-# Run the default entry point (main.py) - preprocessing pipeline
+# Run the default entry point (main.py) - all stages, see section 4
 docker compose run spark-app
 
 # Run a specific script
@@ -129,7 +165,7 @@ Use `notebook` service to start Jupyter Lab in your browser.
 docker compose up notebook
 ```
 
-Then open **http://localhost:8888** in your browser. The `notebooks/` folder is mounted, so any notebooks you create or edit are saved to your local disk.
+Then open **http://localhost:8888** in your browser. Jupyter starts in `src/` (project notebooks are in `src/notebooks/`); `src/` is mounted, so any notebooks you create or edit are saved to your local disk.
 
 In notebooks, use absolute container paths for data:
 ```python
@@ -153,7 +189,8 @@ docker compose down
 | Command | Description |
 |---------|-------------|
 | `docker compose build` | Build (or rebuild) the image |
-| `docker compose run spark-app` | Run `main.py` |
+| `docker compose run spark-app` | Run `main.py` (all stages) |
+| `docker compose run spark-app python main.py <stage> ...` | Run selected stages: `preprocess`, `transform`, `features`, `models`, `compare` |
 | `docker compose run spark-app python <script>` | Run a specific script |
 | `docker compose run --rm spark-app python src/transformations/roman_pipeline.py` | Run Roman's finance transformation pipeline |
 | `docker compose run --rm spark-app python src/transformations/artem_pipeline.py` | Run Artem's customer transformation pipeline |
